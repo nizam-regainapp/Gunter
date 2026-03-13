@@ -583,6 +583,61 @@ def create_app():
                 response.status_code = 500
                 return response
 
+    @geo_ns.route("/batch")
+    @geo_ns.doc(
+        responses={
+            200: "Success",
+            400: "Invalid request body",
+            503: "GeoLite2 database not available",
+        },
+    )
+    class BatchGeoLookup(Resource):
+        @geo_ns.doc(
+            params={
+                "lang": "Language code for the response (e.g., de, en, fr)",
+            }
+        )
+        def post(self):
+            """Batch geo lookup for multiple IPs in one request."""
+            if not db_manager.mmdb_reader:
+                return geo_ns.abort(
+                    503,
+                    error="GeoLite2 database not available. Please try again later.",
+                )
+
+            data = request.get_json(silent=True)
+            if not isinstance(data, dict) or "ips" not in data:
+                return geo_ns.abort(400, error="Request body must contain 'ips' array")
+
+            ips = data["ips"]
+            if not isinstance(ips, list):
+                return geo_ns.abort(400, error="'ips' must be an array of IP strings")
+
+            lang = request.args.get("lang", config.DEFAULT_LANG).lower()
+
+            results: Dict[str, Any] = {}
+            for ip_str in ips:
+                try:
+                    ipaddress.ip_address(ip_str)
+                except (ValueError, TypeError):
+                    results[str(ip_str)] = None
+                    continue
+
+                record = db_manager.mmdb_reader.get(ip_str)
+                if not record or not isinstance(record, dict):
+                    results[ip_str] = None
+                    continue
+
+                record_dict: Dict[str, Any] = dict(record)
+                processed = filter_names_by_lang(record_dict, lang)
+                results[ip_str] = processed
+
+            log.info(
+                f"Batch geo lookup: {len(ips)} IPs, "
+                f"{sum(1 for v in results.values() if v)} found"
+            )
+            return results
+
     if config.ENABLE_STATUS_ENDPOINT:
 
         @status_ns.route("")

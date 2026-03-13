@@ -220,6 +220,56 @@ class TestAPIEndpoints:
         assert data["current_database_file"] == "/data/db.mmdb"
         mock_get_status.assert_called_once()
 
+    @mock.patch.object(db_manager, "mmdb_reader")
+    def test_batch_geo_lookup_success(self, mock_reader, client):
+        """Test successful batch geo lookup."""
+        mock_reader.get.side_effect = lambda ip: {
+            "8.8.8.8": {
+                "city": {"names": {"en": "Mountain View"}},
+                "country": {"names": {"en": "United States"}},
+            },
+            "1.1.1.1": {
+                "city": {"names": {"en": "Sydney"}},
+                "country": {"names": {"en": "Australia"}},
+            },
+        }.get(ip)
+
+        response = client.post(
+            "/api/geo-lookup/batch?lang=en",
+            json={"ips": ["8.8.8.8", "1.1.1.1", "invalid", "10.0.0.1"]},
+        )
+
+        assert response.status_code == 200
+        data = json.loads(response.data)
+        assert data["8.8.8.8"]["city"]["name"] == "Mountain View"
+        assert data["1.1.1.1"]["city"]["name"] == "Sydney"
+        assert data["invalid"] is None
+        assert data["10.0.0.1"] is None
+
+    @mock.patch.object(db_manager, "mmdb_reader", None)
+    def test_batch_geo_lookup_no_database(self, client):
+        """Test batch geo lookup when database is not available."""
+        response = client.post("/api/geo-lookup/batch", json={"ips": ["8.8.8.8"]})
+        assert response.status_code == 503
+
+    @mock.patch.object(db_manager, "mmdb_reader")
+    def test_batch_geo_lookup_missing_body(self, mock_reader, client):
+        """Test batch geo lookup with missing request body."""
+        response = client.post("/api/geo-lookup/batch", content_type="application/json")
+        assert response.status_code == 400
+
+    @mock.patch.object(db_manager, "mmdb_reader")
+    def test_batch_geo_lookup_invalid_ips_field(self, mock_reader, client):
+        """Test batch geo lookup with invalid 'ips' field type."""
+        response = client.post("/api/geo-lookup/batch", json={"ips": "not-a-list"})
+        assert response.status_code == 400
+
+    @mock.patch.object(db_manager, "mmdb_reader")
+    def test_batch_geo_lookup_array_body(self, mock_reader, client):
+        """Test batch geo lookup with JSON array instead of object."""
+        response = client.post("/api/geo-lookup/batch", json=["ips"])
+        assert response.status_code == 400
+
     @mock.patch.object(whois_service, "get_whois_data")
     def test_whois_lookup_success(self, mock_get_whois_data, client):
         """Test successful WHOIS lookup."""
